@@ -1,0 +1,35 @@
+name: Mise en ligne
+
+# La validation et la signature se font dans le dépôt du code, qui dépose l'appli sur la branche « livraison ».
+on:
+  push:
+    branches: [livraison]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: mise-en-ligne
+  cancel-in-progress: false
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Vérifier puis publier
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [ "$(jq -r .sha256 version.json)" = "$(sha256sum NetReel.apk | cut -d' ' -f1)" ] || { echo "::error::Empreinte incorrecte"; exit 1; }
+          name=$(jq -r .name version.json); code=$(jq -r .code version.json)
+          [[ $name =~ ^[0-9]+(\.[0-9]+)+$ && $code =~ ^[0-9]+$ ]] || { echo "::error::version.json incorrect"; exit 1; }
+          jq -r .notes version.json > notes.txt
+          # Les fichiers sont envoyés avant que la version devienne visible : une box ne voit jamais une version à moitié prête.
+          gh release create "v$name" NetReel.apk version.json --repo "$GITHUB_REPOSITORY" --target main --title "NetReel $name" --notes-file notes.txt --latest
+      - name: Retirer la livraison
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/livraison"
