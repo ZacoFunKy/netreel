@@ -1,0 +1,39 @@
+name: Mise en ligne mobile
+
+on:
+  push:
+    branches: [livraison-mobile]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: mise-en-ligne-mobile
+  cancel-in-progress: false
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Vérifier puis publier
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [ "$(jq -r .sha256 mobile.json)" = "$(sha256sum NetReel-mobile.apk | cut -d' ' -f1)" ] || { echo "::error::Empreinte incorrecte"; exit 1; }
+          name=$(jq -r .name mobile.json); code=$(jq -r .code mobile.json)
+          [[ $name =~ ^[0-9]+(\.[0-9]+)+$ && $code =~ ^[0-9]+$ ]] || { echo "::error::mobile.json incorrect"; exit 1; }
+          [ "$(jq -r .url mobile.json)" = "../mobile-v$name/NetReel-mobile.apk" ] || { echo "::error::Adresse incorrecte"; exit 1; }
+          jq -r .notes mobile.json > notes.txt
+          # Jamais « latest » : cette adresse est celle de la box.
+          gh release create "mobile-v$name" NetReel-mobile.apk --repo "$GITHUB_REPOSITORY" --target main --title "NetReel mobile $name" --notes-file notes.txt --latest=false
+          # L'appli est déjà en ligne quand le fichier qui l'annonce est remplacé.
+          gh release view mobile --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1 || gh release create mobile --repo "$GITHUB_REPOSITORY" --target main --title "NetReel mobile (dernière version)" --notes "Pour téléphone et tablette Android : télécharger NetReel-mobile.apk. L'appli trouve ensuite seule ses mises à jour." --latest=false
+          gh release upload mobile NetReel-mobile.apk --repo "$GITHUB_REPOSITORY" --clobber
+          gh release upload mobile mobile.json --repo "$GITHUB_REPOSITORY" --clobber
+      - name: Retirer la livraison
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/livraison-mobile"
